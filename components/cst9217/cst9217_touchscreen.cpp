@@ -74,37 +74,38 @@ void CST9217Touchscreen::dump_config() {
 void CST9217Touchscreen::update_touches() {
   // ESP_LOGI(TAG, "CST9217 Touchscreen: running update_touches");
   uint8_t data[CST9217_DATA_LENGTH] = {0};
-    i2c::ErrorCode ret;
 
-    if(!this->read_register16(ESP_LCD_TOUCH_CST9217_DATA_REG, data, sizeof(data)) == i2c::ErrorCode::NO_ERROR) {
-        this->status_set_warning("CST9217 Touchscreen: Failed to read touch data");
-        return;
+  if (this->read_register16(ESP_LCD_TOUCH_CST9217_DATA_REG, data, sizeof(data)) != i2c::ErrorCode::NO_ERROR) {
+    this->status_set_warning("CST9217 Touchscreen: Failed to read touch data");
+    return;
+  }
+
+  ESP_LOGV(TAG, "Touch data dump: %02X %02X %02X %02X %02X %02X %02X %02X",
+           data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
+
+  if (data[6] != CST9217_ACK_VALUE) {
+    char warning[64];
+    snprintf(warning, sizeof(warning), "Invalid ACK: 0x%02X vs 0x%02X", data[6], CST9217_ACK_VALUE);
+    this->status_set_warning(warning);
+    return;
+  }
+
+  this->status_clear_warning();
+
+  uint8_t points = data[5] & 0x7F;
+  points = (points > CST9217_MAX_TOUCH_POINTS) ? CST9217_MAX_TOUCH_POINTS : points;
+  for (int i = 0; i < points; i++) {
+    uint8_t *p = &data[i * 5 + (i ? 2 : 0)];
+    uint8_t status = p[0] & 0x0F;
+
+    if (status == 0x06) {
+      int16_t x = ((p[1] << 4) | (p[3] >> 4));
+      int16_t y = ((p[2] << 4) | (p[3] & 0x0F));
+      this->add_raw_touch_position_(i, x, y);
+      ESP_LOGV(TAG, "Point %d: X=%d, Y=%d",
+               i, x, y);
     }
-
-    ESP_LOGV(TAG, "Touch data dump: %02X %02X %02X %02X %02X %02X %02X %02X",
-             data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
-
-    if (data[6] != CST9217_ACK_VALUE) {
-        this->status_set_warning(str_sprintf("Invalid ACK: 0x%02X vs 0x%02X", data[6], CST9217_ACK_VALUE).c_str());
-        return;
-    }
-
-    this->status_clear_warning();
-
-    uint8_t points = data[5] & 0x7F;
-    points = (points > CST9217_MAX_TOUCH_POINTS) ? CST9217_MAX_TOUCH_POINTS : points;
-    for (int i = 0; i < points; i++) {
-        uint8_t *p = &data[i * 5 + (i ? 2 : 0)];
-        uint8_t status = p[0] & 0x0F;
-
-        if (status == 0x06) {
-            int16_t x = ((p[1] << 4) | (p[3] >> 4));
-            int16_t y = ((p[2] << 4) | (p[3] & 0x0F));
-            this->add_raw_touch_position_(i, x, y);
-            ESP_LOGV(TAG, "Point %d: X=%d, Y=%d",
-                   i, x, y);
-        }
-    }
+  }
 }
 
 void CST9217Touchscreen::reset_device_() {
